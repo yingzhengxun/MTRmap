@@ -17,6 +17,7 @@ public class SettingsScreen extends Screen {
 
     private final Screen parent;
     private Button ttsButton;
+    private Button arrivalSoundButton;
     private Button depotButton;
     private Button styleButton;
 
@@ -28,13 +29,19 @@ public class SettingsScreen extends Screen {
     @Override
     protected void init() {
         int cx = width / 2;
-        int y = height / 2 - 78;
+        int y = height / 2 - 90;
 
         ttsButton = addRenderableWidget(Button.builder(ttsLabel(), b -> {
             MtrMapConfig.setTtsEnabled(!MtrMapConfig.isTtsEnabled());
             MtrMapConfig.save();
             b.setMessage(ttsLabel());
         }).bounds(cx - 110, y, 220, 20).build());
+
+        arrivalSoundButton = addRenderableWidget(Button.builder(arrivalSoundLabel(), b -> {
+            MtrMapConfig.setArrivalSoundEnabled(!MtrMapConfig.isArrivalSoundEnabled());
+            MtrMapConfig.save();
+            b.setMessage(arrivalSoundLabel());
+        }).bounds(cx - 110, y + 26, 220, 20).build());
 
         depotButton = addRenderableWidget(Button.builder(depotLabel(), b -> {
             MtrMapConfig.setShowDepots(!MtrMapConfig.isShowDepots());
@@ -43,16 +50,16 @@ public class SettingsScreen extends Screen {
             if (minecraft != null && minecraft.screen instanceof com.mtrmap.client.map.MapScreen) {
                 com.mtrmap.client.map.MapDataClient.requestRefresh();
             }
-        }).bounds(cx - 110, y + 26, 220, 20).build());
+        }).bounds(cx - 110, y + 52, 220, 20).build());
 
         styleButton = addRenderableWidget(Button.builder(styleLabel(), b -> {
             MtrMapConfig.setMapTheme(nextTheme(MtrMapConfig.getMapTheme()));
             MtrMapConfig.save();
             b.setMessage(styleLabel());
-        }).bounds(cx - 110, y + 52, 220, 20).build());
+        }).bounds(cx - 110, y + 78, 220, 20).build());
 
         addRenderableWidget(Button.builder(Component.translatable("gui.done"), b -> onClose())
-                .bounds(cx - 110, y + 78, 220, 20).build());
+                .bounds(cx - 110, y + 104, 220, 20).build());
     }
 
     private static String nextTheme(String current) {
@@ -62,6 +69,11 @@ public class SettingsScreen extends Screen {
     private static Component ttsLabel() {
         return Component.translatable(MtrMapConfig.isTtsEnabled()
                 ? "key.rbmm.tts_on" : "key.rbmm.tts_off");
+    }
+
+    private static Component arrivalSoundLabel() {
+        return Component.translatable(MtrMapConfig.isArrivalSoundEnabled()
+                ? "key.rbmm.arrival_sound_on" : "key.rbmm.arrival_sound_off");
     }
 
     private static Component depotLabel() {
@@ -81,7 +93,7 @@ public class SettingsScreen extends Screen {
         super.render(graphics, mouseX, mouseY, partialTick);
         graphics.drawCenteredString(font, title, width / 2, height / 2 - 104, 0xFFFFFF);
         graphics.drawCenteredString(font, Component.translatable("key.rbmm.settings_hint"),
-                width / 2, height / 2 + 70, 0x9AA4B2);
+                width / 2, height / 2 + 66, 0x9AA4B2);
     }
 
     @Override

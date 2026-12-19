@@ -323,10 +323,6 @@
 	let routeMode = false;
 	let routeStartId = null;
 	let routeEndId = null;
-	// 下一次点地图车站要填的字段：1 = 起点，2 = 终点。
-	// 不能只看 id 是否为空：查询完成后再点站，旧逻辑会静默把起点换掉、终点清空，
-	// 表现出来就是「点哪个站都变成起点」。这里用显式的下一步状态推进。
-	let routePickField = 1;
 	let routeResult = null;
 	let activeRouteTab = 0;
 	let legExpandState = {};
@@ -2031,7 +2027,6 @@
 			// 失焦会走 restoreRouteFieldText，此时调用方应已把 id 清空
 			if (document.activeElement === input) input.blur();
 		});
-		routePickField = 1;
 	}
 
 	// 按站名（主名 / 译名，大小写不敏感、包含匹配）挑候选，最多 8 条
@@ -2122,12 +2117,10 @@
 		if (field === 'from') {
 			routeStartId = st.id;
 			routeFromMyLocation = false;   // 手动选站后不再用「我的位置」的步行指引
-			routePickField = 2;
 		} else {
 			// 与游戏内一致：终点不能再选起点同一个站
 			if (routeStartId !== null && st.id === routeStartId) return;
 			routeEndId = st.id;
-			routePickField = 1;
 		}
 		const input = routeFieldInput(field);
 		const state = routeFieldState[field];
@@ -2311,7 +2304,6 @@
 		}
 		routeStartId = st.id;
 		routeFromMyLocation = true;
-		routePickField = routeEndId !== null ? 1 : 2;
 		lastMyPos = { x: info.x, z: info.z };
 		routeResult = null;
 		activeRouteTab = 0;
@@ -2659,9 +2651,6 @@
 			tooltipEl.style.display = 'none';
 			// 关闭面板时收起候选并还原输入框文本
 			resetRouteFields();
-		} else {
-			// 重新打开面板时按现有选择接着走：没起点 → 选起点；有起点没终点 → 选终点
-			routePickField = routeStartId === null ? 1 : (routeEndId === null ? 2 : 1);
 		}
 		updateRoutePanel();
 		render();
@@ -2718,30 +2707,31 @@
 		return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
 	}
 
-	// 依次选择起点 / 终点：用 routePickField 显式推进；查询完成后再点站就是开一次新查询
+	// 点地图车站：只看实际状态——没有起点就设起点，否则一律设 / 换终点。
+	// 起点只通过起点输入框、交换或「我的位置」修改，连续点站不会再把起点盖掉。
 	function handleStationPick(station) {
 		if (!station) return;
 		routeResult = null;
 		activeRouteTab = 0;
 		legExpandState = {};
-		// 该填终点：只要已经有起点就直接设终点，不再看终点 id 的旧值
-		if (routePickField === 2 && routeStartId !== null) {
-			if (station.id === routeStartId) {
+		if (routeStartId === null) {
+			if (station.id === routeEndId) {
 				routeHintEl.textContent = t('route_same_station');
 				return;
 			}
-			routeEndId = station.id;
-			routePickField = 1;
-			computeRoutes();
+			routeStartId = station.id;
+			routeFromMyLocation = false;
 			updateRoutePanel();
 			render();
 			return;
 		}
-		// 该填起点（点第三站等于开一次新查询）
-		routeStartId = station.id;
-		routeEndId = null;
+		if (station.id === routeStartId) {
+			routeHintEl.textContent = t('route_same_station');
+			return;
+		}
+		routeEndId = station.id;
 		routeFromMyLocation = false;
-		routePickField = 2;
+		computeRoutes();
 		updateRoutePanel();
 		render();
 	}

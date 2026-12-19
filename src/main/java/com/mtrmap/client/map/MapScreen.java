@@ -52,6 +52,8 @@ public class MapScreen extends Screen {
 
 	// ===== 界面状态 =====
 	private boolean showDepots = true;
+	/** 右侧工具栏是否展开（默认收起，只显示「工具栏」按钮） */
+	private boolean toolbarOpen;
 	private boolean depotsInitialized;
 	private boolean english;
 	/** 搜索：0 = 车站，1 = 线路 */
@@ -86,8 +88,14 @@ public class MapScreen extends Screen {
 	private int detailPanelH;
 	/** 路径查询模式 */
 	private boolean routeMode;
-	private long routeStartId = -1;
-	private long routeEndId = -1;
+	/**
+	 * 起点 / 终点车站 ID，null 表示未选择。
+	 *
+	 * <p>不能用 -1 之类的负数当哨兵：MTR 的车站 ID 是随机 long，本身就可能为负，
+	 * 以前会把「选中的站」误判成「还没选」，导致选好两端却始终不出结果。
+	 */
+	private Long routeStartId;
+	private Long routeEndId;
 	private boolean routeFromMyLocation;
 	private double myX;
 	private double myZ;
@@ -99,14 +107,7 @@ public class MapScreen extends Screen {
 	private String lastNavRev;
 	/** 路径面板输入框聚焦：0 = 无，1 = 起点，2 = 终点 */
 	private int routeInputFocus;
-	/**
-	 * 当前「正在填」的字段：1 = 起点，2 = 终点。
-	 *
-	 * <p>面板上两行输入框分别标着「起」「终」，被激活的那一行有蓝色边框；
-	 * 此时点地图车站就会填进这一行，填完起点后自动切到终点。
-	 * 两个都填好后保持激活终点，再点车站就是改终点；要改起点就点一下起点那一行。
-	 */
-	private int routeActiveField = 1;
+
 	private String routeStartText = "";
 	private String routeEndText = "";
 	private int routeStartCursor;
@@ -215,6 +216,11 @@ public class MapScreen extends Screen {
 
 	private double screenToWorldZ(double sy) {
 		return centerZ + (sy - height / 2.0) / scale;
+	}
+
+	/** 快速剔除：点（含 {@code margin} 余量）完全在视口外时返回 true */
+	private boolean offScreen(double sx, double sy, double margin) {
+		return sx < -margin || sy < -margin || sx > width + margin || sy > height + margin;
 	}
 
 	private void fitView() {
@@ -383,6 +389,9 @@ public class MapScreen extends Screen {
 			double y1 = worldToScreenY(Math.min(depot.z1, depot.z2));
 			double x2 = worldToScreenX(Math.max(depot.x1, depot.x2));
 			double y2 = worldToScreenY(Math.max(depot.z1, depot.z2));
+			if (x2 < -8 || x1 > width + 8 || y2 < -8 || y1 > height + 8) {
+				continue;
+			}
 			sink.fill((int) x1, (int) y1, (int) x2, (int) y2, alpha(depot.color, 0.6f));
 			border(sink, (int) x1, (int) y1, (int) (x2 - x1), (int) (y2 - y1), alpha(depot.color, 0.9f));
 			if (scale > 0.05) {
@@ -444,6 +453,9 @@ public class MapScreen extends Screen {
 			}
 			double cx = worldToScreenX(station.x);
 			double cy = worldToScreenY(station.z);
+			if (offScreen(cx, cy, radius + 4)) {
+				continue;
+			}
 			disc(sink, cx, cy, radius, 0xFFFFFFFF, alpha(station.color, 1f), 2);
 		}
 		for (MapModel.Station station : model.stations) {
@@ -451,7 +463,7 @@ public class MapScreen extends Screen {
 				continue;
 			}
 			double[] capsule = capsule(station, radius * 2);
-			if (capsule != null) {
+			if (capsule != null && !offScreen(capsule[0], capsule[1], capsule[2] + capsule[3] + 4)) {
 				drawCapsule(sink, capsule, 0xFFFFFFFF, alpha(station.color, 1f), 2);
 			}
 		}
@@ -514,6 +526,10 @@ public class MapScreen extends Screen {
 			int transW = n[1].isEmpty() ? 0 : Math.round(nameWidth(station.name, false) * 0.7f);
 			int w = Math.max(mainW, transW);
 			int baseline = (int) (labelTop - 4);
+			// 站名标签在视口外就不必再算重叠矩形（长站名宽度能有几百像素，用足够大的余量）
+			if (offScreen(labelX, baseline, Math.max(w, 64) + 32)) {
+				continue;
+			}
 			int left = (int) (labelX - w / 2.0 - 2);
 			int right = (int) (labelX + w / 2.0 + 2);
 			int top = baseline - 10;
@@ -600,6 +616,9 @@ public class MapScreen extends Screen {
 		for (MapModel.Train train : model.trains) {
 			double cx = worldToScreenX(train.x);
 			double cy = worldToScreenY(train.z);
+			if (offScreen(cx, cy, size + 4)) {
+				continue;
+			}
 			int color = alpha(train.routeColor, 0.95f);
 			sink.fill((int) (cx - size / 2), (int) (cy - size / 2),
 					(int) (cx + size / 2), (int) (cy + size * 0.2), 0xF21E1E37);
@@ -614,6 +633,9 @@ public class MapScreen extends Screen {
 		for (MapModel.Player player : model.players) {
 			double cx = worldToScreenX(player.x);
 			double cy = worldToScreenY(player.z);
+			if (offScreen(cx, cy, size + 4)) {
+				continue;
+			}
 			sink.fill((int) (cx - size / 2), (int) (cy - size / 2), (int) (cx + size / 2), (int) (cy + size / 2), 0xFF50FA7B);
 			border(sink, (int) (cx - size / 2), (int) (cy - size / 2), (int) size, (int) size, 0xFF2DA84F);
 			if (scale > 0.05) {
@@ -667,8 +689,8 @@ public class MapScreen extends Screen {
 	}
 
 	private void drawRouteSelection(GuiSink sink, MapModel model) {
-		MapModel.Station start = model.station(routeStartId);
-		MapModel.Station end = model.station(routeEndId);
+		MapModel.Station start = routeStartId == null ? null : model.station(routeStartId);
+		MapModel.Station end = routeEndId == null ? null : model.station(routeEndId);
 		if (start != null) {
 			marker(sink, start, 0xFF50FA7B, s("起", "A"));
 		}
@@ -842,8 +864,15 @@ public class MapScreen extends Screen {
 	private List<Btn> toolbarButtons() {
 		List<Btn> buttons = new ArrayList<>();
 		int x = width - 8 - TOOL_W;
-		int totalRows = 12 + (MapDataClient.model().ljEasterEgg ? 1 : 0);
 		int gap = 2;
+		int toggleW = Math.max(TOOL_W, font.width("工具栏") + 10);
+		if (!toolbarOpen) {
+			// 收起状态：右下角只留一个写着「工具栏」的按钮
+			buttons.add(new Btn("toolbar", width - 8 - toggleW, height - 8 - TOOL_W,
+					toggleW, TOOL_W, "工具栏", s("展开工具栏", "Show toolbar"), false));
+			return buttons;
+		}
+		int totalRows = 12 + (MapDataClient.model().ljEasterEgg ? 1 : 0) + 1;
 		int totalH = totalRows * (TOOL_W + gap) - gap;
 		int y = (height - totalH) / 2;
 		buttons.add(new Btn("route", x, y, s("⇄", "⇄"), s("路径查询", "Route planner"), routeMode));
@@ -873,6 +902,10 @@ public class MapScreen extends Screen {
 			y += TOOL_W + gap;
 		}
 		buttons.add(new Btn("close", x, y, "×", s("关闭 (F6)", "Close (F6)"), false));
+		y += TOOL_W + gap;
+		// 展开时把「工具栏」按钮放在最下面，再点一次收起
+		buttons.add(new Btn("toolbar", width - 8 - toggleW, y, toggleW, TOOL_W,
+				"工具栏", s("收起工具栏", "Hide toolbar"), true));
 		return buttons;
 	}
 
@@ -881,9 +914,9 @@ public class MapScreen extends Screen {
 			boolean hover = button.contains(mouseX, mouseY);
 			int bg = button.active ? 0xFF3B5180 : themeColor(hover ? 0xFF35405C : 0xE61E1E2E,
 					hover ? 0xFF35405C : 0xF2FFFFFF);
-			uiFill(sink, button.x, button.y, button.x + TOOL_W, button.y + TOOL_W, bg);
-			uiBorder(sink, button.x, button.y, TOOL_W, TOOL_W, themeColor(0xFF3A3A4A, 0xFFBBBBCC));
-			sink.text(font, button.label, button.x + TOOL_W / 2f, button.y + (TOOL_W - 8) / 2f, textColor(), false);
+			uiFill(sink, button.x, button.y, button.x + button.w, button.y + button.h, bg);
+			uiBorder(sink, button.x, button.y, button.w, button.h, themeColor(0xFF3A3A4A, 0xFFBBBBCC));
+			sink.text(font, button.label, button.x + button.w / 2f, button.y + (button.h - 8) / 2f, textColor(), false);
 			if (hover && hoverText == null) {
 				hoverText = button.tooltip;
 				hoverX = button.x - 8 - font.width(button.tooltip);
@@ -986,11 +1019,15 @@ public class MapScreen extends Screen {
 		if (routeMessage != null) {
 			lines.add(routeMessage);
 		}
-		// 提示下一次点地图会填起点还是终点（起点没定时一定是起点）
+		// 提示下一次点地图会填起点还是终点：完全由当前已选内容决定
 		if (hasRouteHint()) {
-			boolean toEnd = routeStartId >= 0 && routeActiveField == 2;
-			lines.add(s(toEnd ? "点地图车站选择终点" : "点地图车站选择起点",
-					toEnd ? "Click a station as destination" : "Click a station as start"));
+			if (routeStartId == null) {
+				lines.add(s("点地图车站选择起点", "Click a station as start"));
+			} else if (routeEndId == null) {
+				lines.add(s("点地图车站选择终点", "Click a station as destination"));
+			} else {
+				lines.add(s("点地图车站可更换终点", "Click a station to change the destination"));
+			}
 		}
 		RoutePlanner.Option option = routeOptions.isEmpty() ? null
 				: routeOptions.get(Math.min(activeRouteTab, routeOptions.size() - 1));
@@ -1139,8 +1176,8 @@ public class MapScreen extends Screen {
 	private void focusRouteField(int field) {
 		MapModel model = MapDataClient.model();
 		routeInputFocus = field;
-		routeActiveField = field;
-		MapModel.Station station = model.station(field == 1 ? routeStartId : routeEndId);
+		Long id = field == 1 ? routeStartId : routeEndId;
+		MapModel.Station station = id == null ? null : model.station(id);
 		String text = station == null ? "" : stationLabel(station);
 		setRouteText(field, text, text.length());
 		setRouteSelectedIndex(0);
@@ -1207,13 +1244,14 @@ public class MapScreen extends Screen {
 	}
 
 	private void drawRouteField(GuiSink sink, MapModel model, int field, String tag, String placeholder,
-			String text, int cursor, long id) {
+			String text, int cursor, Long id) {
 		int x = panelX();
 		int y = routeFieldY(field);
 		int fx = x + 6;
 		int fw = PANEL_W - 12;
 		boolean focused = routeInputFocus == field;
-		boolean active = routeActiveField == field;
+		// 蓝色边框表示「下一次点地图会填这一行」：没有起点时是起点，否则是终点
+		boolean active = (routeStartId == null ? 1 : 2) == field;
 		uiFill(sink, fx, y, fx + fw, y + ROUTE_FIELD_H, surfaceColor(0xFF242434, 0xFFF3F3FA));
 		// 激活（点地图会填这一行）用蓝色边框，仅聚焦用更亮的蓝；其余为普通边框
 		int borderColor = active ? 0xFF4F8FE0
@@ -1223,7 +1261,7 @@ public class MapScreen extends Screen {
 		uiFill(sink, fx + 1, y + 1, fx + 12, y + ROUTE_FIELD_H - 1,
 				active ? 0xFF3B6FD4 : surfaceColor(0xFF33334A, 0xFFDCE3EE));
 		sink.text(font, tag, fx + 7f, y + 3, active ? 0xFFFFFFFF : dimColor(), false);
-		String shown = focused ? text : stationLabel(model.station(id));
+		String shown = focused ? text : stationLabel(id == null ? null : model.station(id));
 		boolean empty = shown == null || shown.isEmpty();
 		if (empty) {
 			shown = placeholder;
@@ -1280,16 +1318,10 @@ public class MapScreen extends Screen {
 			routeStartId = station.id;
 			routeStartText = stationLabel(station);
 			routeStartCursor = routeStartText.length();
-			// 起点填好就自动切到终点，继续点地图即可
-			routeActiveField = 2;
 		} else {
 			routeEndId = station.id;
 			routeEndText = stationLabel(station);
 			routeEndCursor = routeEndText.length();
-			// 只有终点没有起点：接下来该选起点
-			if (routeStartId < 0) {
-				routeActiveField = 1;
-			}
 		}
 		routeFromMyLocation = false;
 		routeInputFocus = 0;
@@ -1299,21 +1331,20 @@ public class MapScreen extends Screen {
 
 	/** 起点与终点都齐了就自动算方案（不再需要「立即查询」按钮） */
 	private void computeIfReady() {
-		if (routeStartId >= 0 && routeEndId >= 0) {
+		if (routeStartId != null && routeEndId != null) {
 			computeRoutes();
 		}
 	}
 
 	/** 清掉起点终点与面板状态（清除按钮 / 退出路径模式） */
 	private void resetRoute() {
-		routeStartId = -1;
-		routeEndId = -1;
+		routeStartId = null;
+		routeEndId = null;
 		routeOptions = new ArrayList<>();
 		routeMessage = null;
 		startWalk = null;
 		routeFromMyLocation = false;
 		routeInputFocus = 0;
-		routeActiveField = 1;
 		routeStartText = "";
 		routeEndText = "";
 		routeStartCursor = 0;
@@ -1323,7 +1354,7 @@ public class MapScreen extends Screen {
 
 	/** 交换起点与终点（只填了一边时等于把那一侧挪到另一边） */
 	private void swapRoute() {
-		long id = routeStartId;
+		Long id = routeStartId;
 		routeStartId = routeEndId;
 		routeEndId = id;
 		String text = routeStartText;
@@ -1863,6 +1894,13 @@ public class MapScreen extends Screen {
 		return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
 	}
 
+	/**
+	 * 点地图车站。
+	 *
+	 * <p>只看实际状态，不依赖任何「当前填哪一行」的临时标志：
+	 * 没有起点就设起点，已经有起点就一律设/换终点。
+	 * 起点只能通过起点输入框、交换或「我的位置」修改，这样连续点站不会再把起点盖掉。
+	 */
 	private void handleStationPick(MapModel.Station station) {
 		if (!routeMode) {
 			detailStation = station;
@@ -1872,10 +1910,9 @@ public class MapScreen extends Screen {
 		// 在地图上点站：输入框退出编辑态，候选清空
 		routeInputFocus = 0;
 		clearRouteHits();
-		// 起点还没定就一定是选起点（无论当前激活哪一行）
-		int field = routeStartId < 0 ? 1 : routeActiveField;
-		if (field == 1) {
-			if (routeEndId >= 0 && station.id == routeEndId) {
+		// 没有起点：这一次点站就是选起点
+		if (routeStartId == null) {
+			if (routeEndId != null && station.id == routeEndId) {
 				routeMessage = s("起点与终点相同", "Same station");
 				return;
 			}
@@ -1883,9 +1920,7 @@ public class MapScreen extends Screen {
 			routeStartText = stationLabel(station);
 			routeStartCursor = routeStartText.length();
 			routeMessage = null;
-			// 填完起点自动进入选终点
-			routeActiveField = 2;
-			if (routeEndId < 0) {
+			if (routeEndId == null) {
 				routeOptions = new ArrayList<>();
 				startWalk = null;
 			}
@@ -1893,8 +1928,9 @@ public class MapScreen extends Screen {
 			computeIfReady();
 			return;
 		}
+		// 已有起点：之后的每一次点站都是设置 / 更换终点
 		if (station.id == routeStartId) {
-			routeMessage = s("起点与终点相同", "Same station");
+			routeMessage = s("起点不能与终点相同", "Start and destination must differ");
 			return;
 		}
 		routeEndId = station.id;
@@ -2016,10 +2052,10 @@ public class MapScreen extends Screen {
 		routeOptions = new ArrayList<>();
 		activeRouteTab = 0;
 		startWalk = null;
-		if (routeStartId < 0 || routeEndId < 0) {
+		if (routeStartId == null || routeEndId == null) {
 			return;
 		}
-		if (routeStartId == routeEndId) {
+		if (routeStartId.longValue() == routeEndId.longValue()) {
 			routeMessage = s("起点与终点相同", "Same station");
 			return;
 		}
@@ -2033,7 +2069,7 @@ public class MapScreen extends Screen {
 	}
 
 	private void updateStartWalk() {
-		if (routeFromMyLocation && hasMyLocation && routeStartId >= 0) {
+		if (routeFromMyLocation && hasMyLocation && routeStartId != null) {
 			startWalk = RoutePlanner.startWalk(MapDataClient.model(), myX, myZ, routeStartId);
 		} else {
 			startWalk = null;
@@ -2043,7 +2079,7 @@ public class MapScreen extends Screen {
 	/** 把当前方案同步到游戏内导航（走 /api/nav，客户端 NavController 轮询领取） */
 	private void pushNavTask() {
 		Minecraft mc = Minecraft.getInstance();
-		if (mc.player == null || routeOptions.isEmpty() || routeStartId < 0 || routeEndId < 0) {
+		if (mc.player == null || routeOptions.isEmpty() || routeStartId == null || routeEndId == null) {
 			return;
 		}
 		MapModel model = MapDataClient.model();
@@ -2152,10 +2188,8 @@ public class MapScreen extends Screen {
 		routeStartText = stationLabel(nearest);
 		routeStartCursor = routeStartText.length();
 		routeInputFocus = 0;
-		// 起点已就位：接下来点地图就是在选终点
-		routeActiveField = 2;
 		clearRouteHits();
-		if (routeEndId >= 0) {
+		if (routeEndId != null) {
 			computeRoutes();
 		} else {
 			updateStartWalk();
@@ -2391,8 +2425,8 @@ public class MapScreen extends Screen {
 			}
 			String text = routeText(routeInputFocus);
 			int cursor = routeCursor(routeInputFocus);
-			MapModel.Station selected = MapDataClient.model()
-					.station(routeInputFocus == 1 ? routeStartId : routeEndId);
+			Long picked = routeInputFocus == 1 ? routeStartId : routeEndId;
+			MapModel.Station selected = picked == null ? null : MapDataClient.model().station(picked);
 			// 框里还是「上一次选中的站名」时直接开始新的输入（相当于全选覆盖）
 			if (selected != null && cursor == text.length() && text.equals(stationLabel(selected))) {
 				text = "";
@@ -2529,6 +2563,9 @@ public class MapScreen extends Screen {
 
 	private void onToolbar(String id) {
 		switch (id) {
+			case "toolbar":
+				toolbarOpen = !toolbarOpen;
+				break;
 			case "route":
 				setRouteMode(!routeMode);
 				break;
@@ -2587,8 +2624,6 @@ public class MapScreen extends Screen {
 			resetRoute();
 			return;
 		}
-		// 重新打开面板时按现有选择接着走：没起点 → 选起点；有起点 → 选终点
-		routeActiveField = routeStartId < 0 ? 1 : 2;
 	}
 
 	// ===== 绘制小工具 =====
@@ -2661,9 +2696,18 @@ public class MapScreen extends Screen {
 	}
 
 	private void drawPolyline(GuiSink sink, List<double[]> points, int color, int thickness) {
+		double margin = thickness + 4.0;
 		for (int i = 0; i < points.size() - 1; i++) {
-			line(sink, worldToScreenX(points.get(i)[0]), worldToScreenY(points.get(i)[1]),
-					worldToScreenX(points.get(i + 1)[0]), worldToScreenY(points.get(i + 1)[1]), color, thickness);
+			double x1 = worldToScreenX(points.get(i)[0]);
+			double y1 = worldToScreenY(points.get(i)[1]);
+			double x2 = worldToScreenX(points.get(i + 1)[0]);
+			double y2 = worldToScreenY(points.get(i + 1)[1]);
+			// 整段都在视口外就跳过：放大后线网动辄几千个点，逐段生成四边形是画布最大的开销
+			if ((x1 < -margin && x2 < -margin) || (x1 > width + margin && x2 > width + margin)
+					|| (y1 < -margin && y2 < -margin) || (y1 > height + margin && y2 > height + margin)) {
+				continue;
+			}
+			line(sink, x1, y1, x2, y2, color, thickness);
 		}
 	}
 
@@ -2841,21 +2885,29 @@ public class MapScreen extends Screen {
 		final String id;
 		final int x;
 		final int y;
+		final int w;
+		final int h;
 		final String label;
 		final String tooltip;
 		final boolean active;
 
 		Btn(String id, int x, int y, String label, String tooltip, boolean active) {
+			this(id, x, y, TOOL_W, TOOL_W, label, tooltip, active);
+		}
+
+		Btn(String id, int x, int y, int w, int h, String label, String tooltip, boolean active) {
 			this.id = id;
 			this.x = x;
 			this.y = y;
+			this.w = w;
+			this.h = h;
 			this.label = label;
 			this.tooltip = tooltip;
 			this.active = active;
 		}
 
 		boolean contains(double mx, double my) {
-			return mx >= x && mx <= x + TOOL_W && my >= y && my <= y + TOOL_W;
+			return mx >= x && mx <= x + w && my >= y && my <= y + h;
 		}
 	}
 }

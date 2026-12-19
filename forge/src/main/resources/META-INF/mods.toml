@@ -9,6 +9,7 @@ modId = "${id}"
 version = "${version}"
 displayName = "${name}"
 authors = "应若初"
+displayTest = "IGNORE_SERVER_VERSION"
 description = '''
 Ruochu's better MTR map：显示 Minecraft Transit Railway 的线路地图，包含车站、线路、车厂、玩家位置与游戏内导航。
 '''

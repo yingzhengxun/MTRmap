@@ -40,8 +40,11 @@ public final class ForgeNetwork {
     private static final SimpleChannel CHANNEL = NetworkRegistry.ChannelBuilder
             .named(MtrMapCommon.AVATAR_CHANNEL)
             .networkProtocolVersion(() -> PROTOCOL_VERSION)
-            .clientAcceptedVersions(PROTOCOL_VERSION::equals)
-            .serverAcceptedVersions(PROTOCOL_VERSION::equals)
+            // 通道是可选的：版本谓词一律返回 true，连"对端没有这个通道"也接受。
+            // 否则只装了客户端的玩家连不上没装本模组的服务器
+            // （Forge 会报 "mismatched mod channel list"）。
+            .clientAcceptedVersions(version -> true)
+            .serverAcceptedVersions(version -> true)
             .simpleChannel();
     //?} else {
     /*// 1.17.1 与 1.16.5 都还没有 ChannelBuilder，用工厂方法直接建通道

@@ -25,6 +25,11 @@ public class MtrMapFabricClient implements ClientModInitializer {
         ClientTickEvents.END_CLIENT_TICK.register(MtrMapClientCommon::onClientTick);
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> MtrMapClientCommon.onDisconnect());
 
+        // Xaero's World Map 联动：装了 XWM 时，在它的世界地图上叠一层 MTR 线网
+        if (Platform.isModLoaded("xaeroworldmap")) {
+            XaeroWorldMapOverlay.register();
+        }
+
         // 热键：注册进 MC 的「按键绑定」界面（F6 开关地图 / PgUp 收起展开导航 / 打开设置）
         MtrMapKeys.create();
         KeyBindingHelper.registerKeyBinding(MtrMapKeys.openMap);

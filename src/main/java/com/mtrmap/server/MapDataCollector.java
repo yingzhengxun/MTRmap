@@ -165,6 +165,9 @@ public class MapDataCollector {
 		// 换乘站的跑道形标记要盖住经过该站的所有线路，长度与朝向都由这个包围盒决定：
 		// 站台沿南北排开时包围盒变高，标记就竖过来。
 		Map<Long, double[]> stationBounds = new HashMap<>();
+		// 车站ID -> 全部站台方块的范围（minX, minZ, maxX, maxZ）。
+		// 导航的「到站」判定用它：站台很长时，站台中心离站心可能远超到达半径。
+		Map<Long, double[]> stationArea = new HashMap<>();
 		JsonArray stationsArray = new JsonArray();
 		for (StationInfo station : stations) {
 			JsonObject obj = new JsonObject();
@@ -207,19 +210,49 @@ public class MapDataCollector {
 			if (stationPlatforms != null && !stationPlatforms.isEmpty()) {
 				double minX = Double.MAX_VALUE, minZ = Double.MAX_VALUE;
 				double maxX = -Double.MAX_VALUE, maxZ = -Double.MAX_VALUE;
+				double aMinX = Double.MAX_VALUE, aMinZ = Double.MAX_VALUE;
+				double aMaxX = -Double.MAX_VALUE, aMaxZ = -Double.MAX_VALUE;
 				for (PlatformInfo p : stationPlatforms) {
 					BlockPos mid = p.mid();
-					if (mid == null) {
-						continue;
+					if (mid != null) {
+						minX = Math.min(minX, mid.getX());
+						maxX = Math.max(maxX, mid.getX());
+						minZ = Math.min(minZ, mid.getZ());
+						maxZ = Math.max(maxZ, mid.getZ());
 					}
-					minX = Math.min(minX, mid.getX());
-					maxX = Math.max(maxX, mid.getX());
-					minZ = Math.min(minZ, mid.getZ());
-					maxZ = Math.max(maxZ, mid.getZ());
+					// 站台方块的两个角：取包围盒作为「车站范围」
+					java.util.List<BlockPos> corners = p.corners();
+					if (corners == null || corners.isEmpty()) {
+						if (mid != null) {
+							corners = java.util.Collections.singletonList(mid);
+						} else {
+							continue;
+						}
+					}
+					for (BlockPos c : corners) {
+						if (c == null) {
+							continue;
+						}
+						aMinX = Math.min(aMinX, c.getX());
+						aMaxX = Math.max(aMaxX, c.getX());
+						aMinZ = Math.min(aMinZ, c.getZ());
+						aMaxZ = Math.max(aMaxZ, c.getZ());
+					}
 				}
 				if (minX <= maxX) {
 					stationBounds.put(station.id(), new double[]{minX, minZ, maxX, maxZ});
 				}
+				if (aMinX <= aMaxX) {
+					stationArea.put(station.id(), new double[]{aMinX, aMinZ, aMaxX, aMaxZ});
+				}
+			}
+			// 车站范围随车站一起下发：游戏内导航用它判断「人已经进入车站」
+			double[] area = stationArea.get(station.id());
+			if (area != null) {
+				obj.addProperty("ax1", area[0]);
+				obj.addProperty("az1", area[1]);
+				obj.addProperty("ax2", area[2]);
+				obj.addProperty("az2", area[3]);
 			}
 		}
 		result.add("stations", stationsArray);

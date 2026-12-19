@@ -1,5 +1,6 @@
 package com.mtrmap.client.nav;
 
+import com.mtrmap.MtrMapCommon;
 import com.mtrmap.client.render.GuiSink;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
@@ -77,6 +78,8 @@ public final class NavHud {
         // PgUp 收起态：只显示一枚胶囊，里面是当前正在进行的那一步
         if (NavController.isCollapsed()) {
             drawCapsule(sink, font, guiW, task);
+            drawGuideArrow(sink, font, mc, guiW, guiH);
+            drawAlertToast(sink, font, mc, guiW, guiH, task, now);
             return;
         }
 
@@ -174,6 +177,111 @@ public final class NavHud {
         String footer = fit(font, "Ctrl+x可以退出导航哦", innerW);
         text(sink, font, footer, tx, firstRowY + stepCount * ROW_H + 2, applyAlpha(FOOTER, titleAlpha));
 
+        sink.pop();
+
+        // 屏幕下方的指向箭头与到站横幅：不占用右上角面板
+        drawGuideArrow(sink, font, mc, guiW, guiH);
+        drawAlertToast(sink, font, mc, guiW, guiH, task, now);
+    }
+
+    /**
+     * 屏幕中央下方的指向箭头：箭头指向当前步骤的目标站，
+     * 下方显示到目标站的直线剩余距离。
+     *
+     * <p>这里不判断是否打开了界面：1.20.1 的 HUD 在界面之下，界面会自然盖住它；
+     * 1.21.1 的 HUD 在界面之上，开地图时也能看到指引。
+     */
+    private static void drawGuideArrow(GuiSink sink, Font font, Minecraft mc, int guiW, int guiH) {
+        if (mc.player == null) {
+            diagArrow("no player");
+            return;
+        }
+        double[] wp = NavController.getWaypoint();
+        if (wp == null) {
+            diagArrow("no waypoint");
+            return;
+        }
+        double dx = wp[0] - mc.player.getX();
+        double dz = wp[1] - mc.player.getZ();
+        double dist = Math.hypot(dx, dz);
+        if (dist < 2.0) {
+            diagArrow("too close (" + Math.round(dist) + ")");
+            return;
+        }
+        float ux = (float) (dx / dist);
+        float uy = (float) (dz / dist);
+        int cx = guiW / 2;
+        int cy = Math.round(guiH * 0.64f);
+        sink.push();
+        sink.translate(0f, 0f, 350f);
+        // 先画一圈深色描边，保证在亮色背景（雪地/天空）上也看得清
+        drawArrowShape(sink, cx, cy, ux, uy, 1.45f, 0xB0000000);
+        drawArrowShape(sink, cx, cy, ux, uy, 1.0f, 0xFF7EC8E3);
+        sink.text(font, "剩余 " + fmtDist(dist), cx, cy + 17, 0xFFFFFFFF, true);
+        sink.pop();
+    }
+
+    private static long lastArrowDiag;
+
+    /** 箭头没画出来时记一条日志（5 秒最多一条），方便排查是哪个条件没满足 */
+    private static void diagArrow(String reason) {
+        long now = System.currentTimeMillis();
+        if (now - lastArrowDiag < 5000L) {
+            return;
+        }
+        lastArrowDiag = now;
+        MtrMapCommon.LOGGER.info("[rbmm-nav] guide arrow hidden: {}", reason);
+    }
+
+    /** 箭头顶点按「朝向 + 缩放」算出，用两个三角形拼成一个实心三角 */
+    private static void drawArrowShape(GuiSink sink, int cx, int cy, float ux, float uy,
+                                       float scale, int color) {
+        float tipX = cx + ux * 13f * scale;
+        float tipY = cy + uy * 13f * scale;
+        float baseX = cx - ux * 7f * scale;
+        float baseY = cy - uy * 7f * scale;
+        float px = -uy * 7f * scale;
+        float py = ux * 7f * scale;
+        sink.quad(tipX, tipY,
+                baseX + px, baseY + py,
+                baseX, baseY,
+                baseX - px, baseY - py, color);
+    }
+
+    /** 「即将到达 XX 站」横幅：任务开始时与到站前 80 格各弹出一次，结束前自动淡出 */
+    private static void drawAlertToast(GuiSink sink, Font font, Minecraft mc, int guiW, int guiH,
+                                       NavTask task, long now) {
+        int idx = NavController.getStepIndex();
+        if (idx < 0 || idx >= task.steps.length || NavController.getAlertStep() != idx) {
+            return;
+        }
+        long dt = now - NavController.getAlertAt();
+        if (dt < 0 || dt > NavController.ALERT_MS) {
+            return;
+        }
+        float alpha = dt > NavController.ALERT_MS - 500L
+                ? clamp((NavController.ALERT_MS - dt) / 500f, 0f, 1f)
+                : 1f;
+        NavTask.Step s = task.steps[idx];
+        double dist = mc.player == null ? s.distance
+                : Math.hypot(mc.player.getX() - s.x, mc.player.getZ() - s.z);
+        String msg;
+        if (s.walk) {
+            msg = "步行 " + fmtDist(dist) + " 到 " + s.to + " 站";
+        } else if (dist > 120) {
+            msg = "前往 " + s.to + " 站";
+        } else {
+            msg = "即将到达 " + s.to + " 站";
+        }
+        int w = font.width(msg) + 28;
+        int h = 22;
+        int x = (guiW - w) / 2;
+        int y = guiH / 5;
+        sink.push();
+        sink.translate(0f, 0f, 400f);
+        sink.fill(x, y, x + w, y + h, applyAlpha(BG, alpha));
+        border(sink, x, y, w, h, applyAlpha(ACCENT, alpha));
+        sink.text(font, msg, x + w / 2f, y + (h - 8) / 2f, applyAlpha(TITLE, alpha), true);
         sink.pop();
     }
 

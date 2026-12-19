@@ -10,6 +10,8 @@
     "key.rbmm.settings_hint": "F6 toggles the map · PgUp collapses the navigation (rebindable)",
     "key.rbmm.tts_on": "Narrator voice: ON",
     "key.rbmm.tts_off": "Narrator voice: OFF",
+    "key.rbmm.arrival_sound_on": "Arrival chime: ON",
+    "key.rbmm.arrival_sound_off": "Arrival chime: OFF",
     "key.rbmm.depot_on": "Show depots: ON",
     "key.rbmm.depot_off": "Show depots: OFF",
     "key.rbmm.style_dark": "Map style: Dark",

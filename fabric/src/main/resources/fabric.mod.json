@@ -16,6 +16,9 @@
     ],
     "client": [
       "com.mtrmap.fabric.MtrMapFabricClient"
+    ],
+    "modmenu": [
+      "com.mtrmap.fabric.ModMenuIntegration"
     ]
   },
   "mixins": [
@@ -27,5 +30,9 @@
     "java": ">=${java_compat}",
     "fabric": "*",
     "mtr": "${mtr}"
+  },
+  "suggests": {
+    "modmenu": "*",
+    "xaeroworldmap": "*"
   }
 }

@@ -1011,28 +1011,27 @@ public final class MtrNetwork {
 		private static final Field railsField = findField(RailwayData.class, "rails");
 
 		private static Map<BlockPos, Map<BlockPos, MtrRailGeometry>> rails() {
-			Map<BlockPos, Map<BlockPos, Rail>> client = clientRails;
-			if (client != null) {
-				// 客户端缓存与服务器同一套结构，多试几次避开客户端同步轨道的瞬间
-				for (int attempt = 0; attempt < 3; attempt++) {
-					try {
-						return wrapRails(client);
-					} catch (Exception ignored) {
-						// 换个时机再试
-					}
+			// 取出原始轨道表（客户端缓存或服务端存档数据）
+			Map<BlockPos, Map<BlockPos, Rail>> railData = clientRails;
+			if (railData == null) {
+				RailwayData data = cached;
+				if (data == null) {
+					return null;
 				}
-				return null;
+				try {
+					railData = railsOf(data);
+				} catch (Exception ignored) {
+					// 读到一半被改动的瞬间，下一轮再试
+				}
+				if (railData == null) {
+					return null;
+				}
 			}
-			RailwayData data = cached;
-			if (data == null) {
-				return null;
-			}
+
+			// 每次请求都重新复制并包装：轨道表是主线程在改的对象，
+			// 缓存会让新建/改动的线路在几秒内不生效，这里宁可多分配也要实时。
 			for (int attempt = 0; attempt < 3; attempt++) {
 				try {
-					Map<BlockPos, Map<BlockPos, Rail>> railData = railsOf(data);
-					if (railData == null) {
-						return null;
-					}
 					return wrapRails(railData);
 				} catch (Exception ignored) {
 					// 换个时机再试

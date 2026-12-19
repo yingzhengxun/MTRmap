@@ -59,6 +59,10 @@ dependencies {
     // 与 common 使用同一份 MTR 分支产物
     modImplementation rootProject.files("libs/${commonProject.property("deps.mtr_fabric_jar")}")
 
+    // 只编译期引用（不打包）：运行期由用户自己装 ModMenu，没装也不影响加载。
+    // 用本地 jar，避免远程仓库下载超时导致构建失败。
+    modCompileOnly rootProject.files("libs/modmenu-${mc}.jar")
+
     common(project(path: commonProject.path, configuration: "namedElements")) { transitive false }
     shadowCommon(project(path: commonProject.path, configuration: "transformProductionFabric")) { transitive false }
 }

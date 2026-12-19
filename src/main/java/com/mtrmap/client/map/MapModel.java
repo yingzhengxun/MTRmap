@@ -31,6 +31,11 @@ public final class MapModel {
 		public Double bz1;
 		public Double bx2;
 		public Double bz2;
+		/** 全部站台方块的范围（minX, minZ, maxX, maxZ）；导航「到站」判定用 */
+		public Double ax1;
+		public Double az1;
+		public Double ax2;
+		public Double az2;
 
 		public boolean isInterchange() {
 			return lines >= 2;
@@ -38,6 +43,10 @@ public final class MapModel {
 
 		public boolean hasBounds() {
 			return bx1 != null && bz1 != null && bx2 != null && bz2 != null;
+		}
+
+		public boolean hasArea() {
+			return ax1 != null && az1 != null && ax2 != null && az2 != null;
 		}
 	}
 
@@ -131,16 +140,21 @@ public final class MapModel {
 
 	/** 复制一份并替换玩家列表（玩家刷新更频繁，单独换一份快照） */
 	public MapModel withPlayers(JsonArray array) {
+		MapModel copy = shallowCopy();
+		copy.trains.addAll(trains);
+		copy.parsePlayers(array);
+		return copy;
+	}
+
+	private MapModel shallowCopy() {
 		MapModel copy = new MapModel();
 		copy.stations.addAll(stations);
 		copy.routes.addAll(routes);
 		copy.depots.addAll(depots);
-		copy.trains.addAll(trains);
 		copy.stationById.putAll(stationById);
 		copy.showDepots = showDepots;
 		copy.loaded = loaded;
 		copy.ljEasterEgg = ljEasterEgg;
-		copy.parsePlayers(array);
 		return copy;
 	}
 
@@ -159,6 +173,12 @@ public final class MapModel {
 				st.bz1 = doubleOf(obj, "bz1", 0);
 				st.bx2 = doubleOf(obj, "bx2", 0);
 				st.bz2 = doubleOf(obj, "bz2", 0);
+			}
+			if (obj.has("ax1")) {
+				st.ax1 = doubleOf(obj, "ax1", 0);
+				st.az1 = doubleOf(obj, "az1", 0);
+				st.ax2 = doubleOf(obj, "ax2", 0);
+				st.az2 = doubleOf(obj, "az2", 0);
 			}
 			stations.add(st);
 			stationById.put(st.id, st);

@@ -48,6 +48,15 @@ public class MtrMapConfig {
 		data.ttsEnabled = value;
 	}
 
+	/** 导航到站提示音：接近下车站时播放一声提示 */
+	public static boolean isArrivalSoundEnabled() {
+		return data.arrivalSoundEnabled;
+	}
+
+	public static void setArrivalSoundEnabled(boolean value) {
+		data.arrivalSoundEnabled = value;
+	}
+
 	/** 地图样式：light / dark */
 	public static String getMapTheme() {
 		return "light".equals(data.mapTheme) ? "light" : "dark";
@@ -120,6 +129,8 @@ public class MtrMapConfig {
 		public int port = 1145;
 		/** 讲述人语音播报，默认开启 */
 		public boolean ttsEnabled = true;
+		/** 导航到站提示音，默认开启 */
+		public boolean arrivalSoundEnabled = true;
 		/** 地图样式：light / dark */
 		public String mapTheme = "dark";
 	}

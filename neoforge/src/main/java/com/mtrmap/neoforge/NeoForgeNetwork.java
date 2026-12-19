@@ -33,7 +33,9 @@ public final class NeoForgeNetwork {
     }
 
     private static void onRegisterPayloadHandlers(RegisterPayloadHandlersEvent event) {
-        PayloadRegistrar registrar = event.registrar(PROTOCOL_VERSION);
+        // optional()：通道为可选，对端没装本模组时也能正常连接，
+        // 不会被"缺少通道"判为不兼容。
+        PayloadRegistrar registrar = event.registrar(PROTOCOL_VERSION).optional();
         registrar.playToServer(
                 AvatarPayload.TYPE,
                 AvatarPayload.STREAM_CODEC,
