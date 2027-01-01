@@ -18,7 +18,9 @@ import java.util.UUID;
  * 由 {@link MtrNetwork} 统一读成与 {@code /api/data} 相同的 JSON 结构，
  * 因此 {@link MapModel} 的解析逻辑完全复用，不需要两套渲染。
  *
- * <p>网页地图、行程记录、导航同步这些依赖服务端 HTTP 服务的功能在这种模式下不可用。
+ * <p>网页地图由 {@code com.mtrmap.client.web.LocalMapServer} 在客户端本地
+ * {@code 127.0.0.1:1145} 提供，用的就是这里整理出的同一份数据；行程与导航
+ * 也落在本地，不再依赖服务端。
  */
 public final class MapClientData {
 
@@ -60,7 +62,7 @@ public final class MapClientData {
 	}
 
 	/** 列车：字段与服务端 TrainCollector 一致，乘客名用客户端在线玩家解析 */
-	private static JsonArray trains() {
+	public static JsonArray trains() {
 		JsonArray array = new JsonArray();
 		Minecraft client = Minecraft.getInstance();
 		List<MtrNetwork.TrainInfo> trains = MtrNetwork.trains();

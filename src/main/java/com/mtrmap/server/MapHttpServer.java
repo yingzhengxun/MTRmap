@@ -22,11 +22,15 @@ import java.util.concurrent.Executors;
  * 基于 com.sun.net.httpserver 的轻量 HTTP 服务器。
  * 监听配置端口（默认 1145），提供地图网页与 JSON API。
  *
+ * <p>取数逻辑通过 {@link MapHttpBackend} 注入：
+ * 服务端用 {@link ServerMapBackend}，只装了客户端的玩家机器用客户端自己的后端，
+ * 两者对外暴露同一套网页与端点，网页因此不需要区分数据来自哪里。
+ *
  * 端点：
  *   GET  /              -> index.html
  *   GET  /style.css     -> style.css
  *   GET  /map.js        -> map.js
- *   GET  /api/data      -> 车站/线路/车厂 JSON
+ *   GET  /api/data      -> 车站/线路/车厂/列车 JSON
  *   GET  /api/players   -> 玩家位置 JSON
  *   GET  /api/whoami    -> 按请求来源 IP 识别是哪个在线玩家
  *   POST /api/nav       -> 网页向某玩家下发导航任务
@@ -39,8 +43,14 @@ import java.util.concurrent.Executors;
 public class MapHttpServer {
 
 	private static final Gson GSON = new GsonBuilder().create();
+	private static final Object LOCK = new Object();
+
+	/** 端口被占用时最多往后顺延多少个端口 */
+	public static final int MAX_PORT_ATTEMPTS = 64;
+
 	private static HttpServer server;
-	private static MinecraftServer minecraftServer;
+	private static MapHttpBackend backend;
+	private static int boundPort;
 	private static final Map<String, String> MIME_TYPES = new HashMap<>();
 
 	static {
@@ -51,38 +61,59 @@ public class MapHttpServer {
 		MIME_TYPES.put("json", "application/json; charset=UTF-8");
 	}
 
-	/** 端口被占用时最多往后顺延多少个端口 */
-	public static final int MAX_PORT_ATTEMPTS = 64;
-
 	/**
-	 * 启动 HTTP 服务器。
+	 * 服务端启动：监听配置端口，数据来自服务端 MTR 存档。
 	 *
 	 * <p>配置端口被别的程序（或上一次没退干净的实例）占用时，自动往后顺延到第一个
 	 * 可用端口，避免整个地图服务起不来。返回实际绑定成功的端口。
 	 */
 	public static int start(int preferredPort, MinecraftServer mcServer) throws IOException {
-		minecraftServer = mcServer;
-		IOException lastError = null;
-		for (int attempt = 0; attempt < MAX_PORT_ATTEMPTS; attempt++) {
-			int port = preferredPort + attempt;
-			if (port > 65535) {
-				break;
+		return start(preferredPort, new ServerMapBackend(mcServer), false);
+	}
+
+	/**
+	 * 通用启动入口。
+	 *
+	 * @param handler  取数后端（服务端或客户端）
+	 * @param loopback true 时只绑定 127.0.0.1（客户端本地网页用），false 时监听所有网卡
+	 */
+	public static int start(int preferredPort, MapHttpBackend handler, boolean loopback) throws IOException {
+		synchronized (LOCK) {
+			if (server != null) {
+				// 同一进程里只保留一个实例：单人游戏由集成服务端提供，客户端不会再抢端口
+				return boundPort;
 			}
-			HttpServer created;
-			try {
-				created = HttpServer.create(new InetSocketAddress(port), 0);
-			} catch (IOException e) {
-				// 端口被占用：试下一个
-				lastError = e;
-				continue;
+			IOException lastError = null;
+			for (int attempt = 0; attempt < MAX_PORT_ATTEMPTS; attempt++) {
+				int port = preferredPort + attempt;
+				if (port > 65535) {
+					break;
+				}
+				HttpServer created;
+				try {
+					created = HttpServer.create(bindAddress(port, loopback), 0);
+				} catch (IOException e) {
+					// 端口被占用：试下一个
+					lastError = e;
+					continue;
+				}
+				server = created;
+				backend = handler;
+				boundPort = port;
+				registerContexts();
+				server.setExecutor(Executors.newCachedThreadPool());
+				server.start();
+				return port;
 			}
-			server = created;
-			registerContexts();
-			server.setExecutor(Executors.newCachedThreadPool());
-			server.start();
-			return port;
+			backend = null;
+			boundPort = 0;
+			throw lastError != null ? lastError : new IOException("没有可用端口");
 		}
-		throw lastError != null ? lastError : new IOException("没有可用端口");
+	}
+
+	private static InetSocketAddress bindAddress(int port, boolean loopback) throws IOException {
+		// 显式用 IPv4 环回：Windows 上 localhost 常常先解析到 ::1，绑 127.0.0.1 最稳
+		return loopback ? new InetSocketAddress("127.0.0.1", port) : new InetSocketAddress(port);
 	}
 
 	/** 注册全部静态资源与 API 端点 */
@@ -92,69 +123,15 @@ public class MapHttpServer {
 		server.createContext("/style.css", new StaticFileHandler("/assets/rbmm/web/style.css", "css"));
 		server.createContext("/map.js", new StaticFileHandler("/assets/rbmm/web/map.js", "js"));
 
-		// API 端点：取数逻辑与游戏内地图窗口的网络包共用 MapRequestRouter
-		server.createContext("/api/data", exchange ->
-				sendJson(exchange, MapRequestRouter.handle(minecraftServer, "/api/data", null, null)));
-		server.createContext("/api/players", exchange ->
-				sendJson(exchange, MapRequestRouter.handle(minecraftServer, "/api/players", null, null)));
-
-		// 线网几何端点：供游戏内地图窗口使用（不含列车，体积更小、开销更低）
-		server.createContext("/api/overlay", exchange -> {
+		// 所有 /api/* 端点统一交给后端，服务端与客户端只是后端实现不同
+		server.createContext("/api/", exchange -> {
 			try {
-				sendJson(exchange, GSON.toJson(MapDataCollector.collect(minecraftServer, false)));
+				String path = pathWithQuery(exchange, exchange.getRequestURI().getPath());
+				String body = readBody(exchange);
+				String json = backend == null ? "{}" : backend.handle(path, body, remoteIp(exchange));
+				sendJson(exchange, json == null ? "{}" : json);
 			} catch (Throwable t) {
-				MtrMapCommon.LOGGER.error("处理 /api/overlay 请求时发生异常", t);
-				JsonObject err = new JsonObject();
-				err.addProperty("error", true);
-				err.addProperty("message", t.getClass().getName() + ": " + t.getMessage());
-				sendJson(exchange, GSON.toJson(err));
-			}
-		});
-
-		// 识别"当前网页是谁打开的"：按请求来源 IP 匹配在线玩家；
-		// 匹配不到时若只有一名玩家在线就用他；否则返回"您未在游戏中"。
-		server.createContext("/api/whoami", exchange -> {
-			try {
-				PlayerTracker.PlayerInfo player = identifyPlayer(exchange);
-				JsonObject out = new JsonObject();
-				if (player == null) {
-					out.addProperty("ok", false);
-					out.addProperty("error", "not_in_game");
-				} else {
-					out.addProperty("ok", true);
-					out.addProperty("uuid", player.uuid);
-					out.addProperty("name", player.name);
-					out.addProperty("x", player.x);
-					out.addProperty("z", player.z);
-				}
-				sendJson(exchange, GSON.toJson(out));
-			} catch (Throwable t) {
-				MtrMapCommon.LOGGER.error("处理 /api/whoami 请求时发生异常", t);
-				sendError(exchange, t);
-			}
-		});
-
-		// 导航任务：网页 POST 下发（{uuid, task}），游戏客户端 GET 轮询领取（?uuid=）
-		server.createContext("/api/nav", exchange ->
-				sendJson(exchange, MapRequestRouter.handle(minecraftServer,
-						pathWithQuery(exchange, "/api/nav"), readBody(exchange), null)));
-
-		// 行程记录：GET 查询（?uuid=）、POST 新增
-		server.createContext("/api/trips", exchange ->
-				sendJson(exchange, MapRequestRouter.handle(minecraftServer,
-						pathWithQuery(exchange, "/api/trips"), readBody(exchange), null)));
-
-		// 删除行程：POST {uuid, id}
-		server.createContext("/api/trips/delete", exchange ->
-				sendJson(exchange, MapRequestRouter.handle(minecraftServer,
-						"/api/trips/delete", readBody(exchange), null)));
-
-		// 调试端点：线路寻路诊断（排查线位问题时使用）
-		server.createContext("/api/debug", exchange -> {
-			try {
-				sendJson(exchange, GSON.toJson(MapDataCollector.debug(minecraftServer)));
-			} catch (Throwable t) {
-				MtrMapCommon.LOGGER.error("处理 /api/debug 请求时发生异常", t);
+				MtrMapCommon.LOGGER.error("处理地图数据请求时发生异常：" + exchange.getRequestURI(), t);
 				JsonObject err = new JsonObject();
 				err.addProperty("error", true);
 				err.addProperty("message", t.getClass().getName() + ": " + t.getMessage());
@@ -170,7 +147,7 @@ public class MapHttpServer {
 			if (uuidPart.endsWith(".png")) {
 				uuidPart = uuidPart.substring(0, uuidPart.length() - 4);
 			}
-			byte[] png = AvatarHandler.getAvatar(minecraftServer, uuidPart);
+			byte[] png = backend == null ? null : backend.avatar(uuidPart);
 			if (png == null || png.length == 0) {
 				exchange.sendResponseHeaders(404, -1);
 			} else {
@@ -186,9 +163,13 @@ public class MapHttpServer {
 	}
 
 	public static void stop() {
-		if (server != null) {
-			server.stop(0);
-			server = null;
+		synchronized (LOCK) {
+			if (server != null) {
+				server.stop(0);
+				server = null;
+			}
+			backend = null;
+			boundPort = 0;
 		}
 	}
 
@@ -204,31 +185,13 @@ public class MapHttpServer {
 		exchange.close();
 	}
 
-	/** 统一的错误 JSON 响应 */
-	private static void sendError(HttpExchange exchange, Throwable t) throws IOException {
-		JsonObject err = new JsonObject();
-		err.addProperty("error", true);
-		err.addProperty("message", t.getClass().getName() + ": " + t.getMessage());
-		sendJson(exchange, GSON.toJson(err));
-	}
-
-	/**
-	 * 判定本次 HTTP 请求来自哪个在线玩家：
-	 * 1) 请求来源 IP 与某在线玩家的连接 IP 一致；
-	 * 2) 否则若只有一名玩家在线，就用他；
-	 * 3) 都不满足返回 null（网页显示"您未在游戏中"）。
-	 */
-	private static PlayerTracker.PlayerInfo identifyPlayer(HttpExchange exchange) {
+	/** 请求来源 IP（归一化，环回地址统一成 loopback） */
+	private static String remoteIp(HttpExchange exchange) {
 		InetSocketAddress remote = exchange.getRemoteAddress();
-		String ip = remote == null ? null : PlayerTracker.normalize(remote.getAddress());
-		PlayerTracker.PlayerInfo player = PlayerTracker.findByIp(ip);
-		if (player == null) {
-			player = PlayerTracker.sole();
-		}
-		return player;
+		return remote == null ? null : PlayerTracker.normalize(remote.getAddress());
 	}
 
-	/** 读取请求体为字符串（原样交给 MapRequestRouter 解析）；为空时返回 null */
+	/** 读取请求体为字符串（原样交给后端解析）；为空时返回 null */
 	private static String readBody(HttpExchange exchange) {
 		try (InputStream is = exchange.getRequestBody()) {
 			String body = new String(MtrMapCommon.readAll(is), StandardCharsets.UTF_8);
@@ -238,7 +201,7 @@ public class MapHttpServer {
 		}
 	}
 
-	/** 把请求的查询串接回路径，让 MapRequestRouter 统一解析 */
+	/** 把请求的查询串接回路径，让后端统一解析 */
 	private static String pathWithQuery(HttpExchange exchange, String path) {
 		String query = exchange.getRequestURI().getQuery();
 		return query == null || query.isEmpty() ? path : path + "?" + query;

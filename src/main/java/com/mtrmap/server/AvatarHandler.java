@@ -55,23 +55,39 @@ public class AvatarHandler {
 
 		try {
 			UUID uuid = UUID.fromString(uuidStr);
-			String skinUrl = resolveSkinUrl(server, uuid);
-			if (skinUrl == null) {
-				return EMPTY_PNG;
-			}
+			return getAvatarFromSkinUrl(uuidStr, resolveSkinUrl(server, uuid));
+		} catch (Exception e) {
+			MtrMapCommon.LOGGER.warn("获取玩家头像失败: " + uuidStr, e);
+			return EMPTY_PNG;
+		}
+	}
 
+	/**
+	 * 用已经解析好的皮肤 URL 生成头像（客户端本地网页直接拿到玩家皮肤地址后调用）。
+	 *
+	 * @param uuidStr 缓存键
+	 * @param skinUrl 皮肤 PNG 地址；null 或空表示没有皮肤
+	 */
+	public static byte[] getAvatarFromSkinUrl(String uuidStr, String skinUrl) {
+		if (uuidStr == null || uuidStr.isEmpty() || skinUrl == null || skinUrl.isEmpty()) {
+			return EMPTY_PNG;
+		}
+		byte[] cached = CACHE.get(uuidStr);
+		if (cached != null && cached.length > 0) {
+			return cached;
+		}
+		try {
 			BufferedImage skin = downloadImage(skinUrl);
 			if (skin == null) {
 				return EMPTY_PNG;
 			}
-
 			byte[] avatar = cropHead(skin);
 			if (avatar.length > 0) {
 				CACHE.put(uuidStr, avatar);
 			}
 			return avatar;
 		} catch (Exception e) {
-			MtrMapCommon.LOGGER.warn("获取玩家头像失败: " + uuidStr, e);
+			MtrMapCommon.LOGGER.warn("下载玩家皮肤失败: " + uuidStr, e);
 			return EMPTY_PNG;
 		}
 	}
@@ -87,7 +103,15 @@ public class AvatarHandler {
 		if (player == null) {
 			return null;
 		}
-		GameProfile profile = player.getGameProfile();
+		return skinUrlOf(player.getGameProfile());
+	}
+
+	/**
+	 * 从 GameProfile 的 textures 属性里取出皮肤 URL。
+	 *
+	 * <p>客户端与服务端共用：服务端从在线玩家取，客户端从 PlayerInfo 的 profile 取。
+	 */
+	public static String skinUrlOf(GameProfile profile) {
 		if (profile == null) {
 			return null;
 		}
@@ -114,7 +138,7 @@ public class AvatarHandler {
 			}
 			return textures.getAsJsonObject("SKIN").get("url").getAsString();
 		} catch (Exception e) {
-			MtrMapCommon.LOGGER.warn("解析皮肤纹理失败: " + uuid, e);
+			MtrMapCommon.LOGGER.warn("解析皮肤纹理失败: " + profile.getId(), e);
 			return null;
 		}
 	}

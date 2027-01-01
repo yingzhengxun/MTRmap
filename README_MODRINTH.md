@@ -44,7 +44,7 @@
 
 服务端（包括开服的那台机器）同样需要装 MTR，否则本模组不会加载。除 MTR 外没有其它前置。
 
-**不需要服务端也装本模组**：只装在客户端时，游戏内地图（F6）会直接读取客户端已同步的 MTR 线网数据，站名搜索、路径规划与游戏内导航照常可用；网页地图、行程记录等依赖服务端的功能不可用，点击仪表板上的「交通线路图」会提示服务端未安装。服务端装了本模组时，功能与之前完全一致（含网页地图）。
+**不需要服务端也装本模组**：只装在客户端时，游戏内地图（F6）会直接读取客户端已同步的 MTR 线网数据；进服约 3 秒后，客户端还会在本机 `127.0.0.1:1145` 自动启动一份本地网页地图，站名搜索、线路详情、路径查询、导航下发、行程记录、玩家与头像全部可用，功能与服务端版一致。若随后收到服务端同步的端口（说明对方其实装了本模组），本地服务会自动停止并让位给服务端网页。端口被占用时会自动顺延，聊天栏会提示实际地址。
 
 ## 快速上手
 
@@ -155,7 +155,7 @@ Each Minecraft version ships a single `universal` jar that works on both of its 
 
 The server (including the machine you host on) needs MTR too, otherwise this mod will not load. There are no other prerequisites besides MTR.
 
-**The server does not need this mod installed.** If it is only installed on the client, the in-game map (F6) reads the MTR railway data the client already syncs: station search, route planning and in-game navigation all keep working. Server-dependent features (web map, trip log) are unavailable, and the "Traffic Map" button on the dashboard tells you the server doesn't have the mod. When the server does have it, everything works exactly as before, including the web map.
+**The server does not need this mod installed.** If it is only installed on the client, the in-game map (F6) reads the MTR railway data the client already syncs. About 3 seconds after joining, the client also starts a local web map on `127.0.0.1:1145` with station search, line details, route planning, navigation dispatch, trip history, players and avatars all available, matching the server-hosted version. If a server port arrives later (meaning the server does have the mod), the local service shuts down automatically and the server-hosted map takes over. If the port is taken, it shifts and the actual address is announced in chat.
 
 ### Quick start
 

@@ -397,7 +397,13 @@ public final class NavController {
     }
 
     private static void postJson(String uuid, String json) {
-        // 回传失败不影响游戏
+        // 服务端没装本模组：行程记到本地，网页从本地服务读取（失败同样不影响游戏）
+        if (!MtrMapCommon.hasServerMod()) {
+            if (com.mtrmap.client.web.LocalMapServer.isRunning()) {
+                com.mtrmap.client.web.ClientMapBackend.handleLocal("/api/trips", json);
+            }
+            return;
+        }
         MapChannel.request("/api/trips", json);
     }
 

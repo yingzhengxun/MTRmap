@@ -211,9 +211,17 @@ public final class MapDataClient {
 		}
 	}
 
-	/** 后台异步请求（下发导航 / 行程回传），失败静默；服务端没装本模组时直接跳过 */
+	/** 后台异步请求（下发导航 / 行程回传），失败静默；服务端没装本模组时走本地后端 */
 	public static void postAsync(String path, JsonObject body) {
 		if (!MtrMapCommon.hasServerMod()) {
+			if (!com.mtrmap.client.web.LocalMapServer.isRunning()) {
+				return;
+			}
+			String json = body.toString();
+			Thread thread = new Thread(() -> com.mtrmap.client.web.ClientMapBackend.handleLocal(path, json),
+					"MTRMap-LocalPost");
+			thread.setDaemon(true);
+			thread.start();
 			return;
 		}
 		String json = body.toString();
@@ -222,18 +230,29 @@ public final class MapDataClient {
 		thread.start();
 	}
 
-	/** 同步请求，返回是否成功；服务端没装本模组时直接返回 false */
+	/** 同步请求，返回是否成功；服务端没装本模组时转交本地后端 */
 	public static boolean postSync(String path, JsonObject body) {
-		return MtrMapCommon.hasServerMod() && MapChannel.request(path, body.toString()) != null;
+		if (!MtrMapCommon.hasServerMod()) {
+			if (!com.mtrmap.client.web.LocalMapServer.isRunning()) {
+				return false;
+			}
+			JsonElement result = parse(com.mtrmap.client.web.ClientMapBackend.handleLocal(path, body.toString()));
+			return result != null && result.isJsonObject() && !result.getAsJsonObject().has("error");
+		}
+		return MapChannel.request(path, body.toString()) != null;
 	}
 
 	/** 带查询参数的 GET（如 /api/trips?uuid=） */
 	public static JsonElement getWithParam(String path, String name, String value) {
-		if (!MtrMapCommon.hasServerMod()) {
-			return null;
-		}
 		try {
 			String encoded = URLEncoder.encode(value == null ? "" : value, StandardCharsets.UTF_8.name());
+			if (!MtrMapCommon.hasServerMod()) {
+				if (!com.mtrmap.client.web.LocalMapServer.isRunning()) {
+					return null;
+				}
+				return parse(com.mtrmap.client.web.ClientMapBackend.handleLocal(
+						path + "?" + name + "=" + encoded, null));
+			}
 			return parse(MapChannel.request(path + "?" + name + "=" + encoded, null));
 		} catch (Exception e) {
 			return null;

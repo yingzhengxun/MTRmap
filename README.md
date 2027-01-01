@@ -2,7 +2,7 @@
 
 [English](#english) | 中文
 
-Minecraft Transit Railway（MTR）线路图模组：服务端采集 MTR 的线网 / 列车 / 玩家数据并通过内置 HTTP 服务（默认 `localhost:1145`）提供网页地图与 JSON 接口，客户端提供游戏内地图窗口（F6）与导航 HUD。
+Minecraft Transit Railway（MTR）线路图模组：服务端采集 MTR 的线网 / 列车 / 玩家数据并通过内置 HTTP 服务（默认 `localhost:1145`）提供网页地图与 JSON 接口，客户端提供游戏内地图窗口（F6）与导航 HUD。**服务器没装本模组时，客户端会自己在本机 `127.0.0.1:1145` 起一份同样的网页地图**，数据取自 MTR 同步到客户端的缓存，网页功能与服务端版一致。
 
 > 面向玩家的安装与使用说明在 [README_MODRINTH.md](README_MODRINTH.md)；本文件面向开发者。
 
@@ -11,10 +11,13 @@ Minecraft Transit Railway（MTR）线路图模组：服务端采集 MTR 的线�
 | 位置 | 职责 |
 | --- | --- |
 | 服务端 | `MapHttpServer` 提供网页与 JSON 接口（默认 1145）；`MapDataCollector` / `TrainCollector` / `PlayerTracker` 采集 MTR 数据；`RailPathFinder` 算轨道几何；`NavTaskStore` / `TripStore` 管理导航任务与行程记录 |
-| 客户端 | `MapScreen` 游戏内地图窗口（F6）；`NavHud` 导航 HUD、`MapDataClient` 每 2 秒轮询地图服务；`MapEndpoint` 把「当前服务器地址 + 服务端同步过来的端口」拼成服务地址（专用服务端上不能写死 127.0.0.1） |
+| 客户端 | `MapScreen` 游戏内地图窗口（F6）；`NavHud` 导航 HUD、`MapDataClient` 每 2 秒轮询地图服务；`MapEndpoint` 把「当前服务器地址 + 服务端同步过来的端口」拼成服务地址（专用服务端上不能写死 127.0.0.1）；`LocalMapServer` 在服务器未装本模组时，用客户端缓存于 `127.0.0.1:1145` 提供完整网页地图 |
+| 客户端后端 | `ClientMapBackend` 把 MTR 客户端缓存整理成与服务端相同的 JSON，并落地本地导航、行程与头像；`MapHttpServer` 通过 `MapHttpBackend` 注入，服务端 / 客户端共用同一套网页与端点 |
 | 网页 | `src/main/resources/assets/rbmm/web/`（index.html / map.js / style.css），路径查询是纯前端 Dijkstra |
 | Mixin | 只注入原版 / MTR 的界面：`DashboardScreenMixin` 加「交通线路图」按钮，`GuiHudMixin` 挂 HUD 绘制。**不修改 MTR 本体** |
 
+> **只有客户端装模组时**：连接没装本模组的服务器，进服约 3 秒仍收不到端口同步包，`LocalMapServer` 就在本机 `127.0.0.1:1145`（被占用时自动顺延）启动一份本地网页服务；`ClientMapBackend` 用 MTR 已同步到客户端的线网 / 列车缓存出数，网页的搜索、线路详情、路径查询、导航下发、行程记录、玩家与头像全部可用。若随后收到服务端端口包（对方其实装了模组），本地服务立即停止并改用服务端那份网页与数据。
+>
 > **地图没有底图**：游戏内与网页都是纯色底上直接叠 MTR 线网（曾用 Xaero 世界地图当过底图，现已完全撤掉，相关代码与硬前置依赖一并移除）。
 >
 > **约定：网页地图与游戏内地图窗口的功能必须同步更新**——一边加了功能，另一边也要加上（图层、开关、交互都算）。
@@ -118,6 +121,8 @@ ResourceLocation id = new ResourceLocation("mtrmap", "tex");
 - **MTR 依赖范围用通配符 `*`**：MTR 3.x 的版本号自带 MC 前缀（`1.20.1-3.6.3`），写死区间会被判定为不兼容而拒绝加载；4.x 又是 `4.1.0-beta.2` 这种格式。实测 3.x / 4.x 都可用。
 - **Forge 元数据的 `loaderVersion` 是 javafml 主版本**（1.20.1 填 `[47,)`），不是完整的 Forge 版本；NeoForge 的 `loaderVersion` 则是 FML loader 范围 `[1,)`。
 - **专用服务端上客户端不能写死 `127.0.0.1`**：地图服务跑在服务端那台机器上，客户端既访问不到 `127.0.0.1`，也读不到服务器那份 `rbmm.json`。所以服务端每 tick 把实际监听的端口通过自定义包（通道 `rbmm:port`，Fabric / Forge / NeoForge 各一套实现）同步给每个在线玩家，客户端由 `client/MapEndpoint` 拼出「当前服务器地址 + 该端口」；单人游戏没有服务器地址，退回 `127.0.0.1` + 本地配置端口。`NavController`（导航/行程）与仪表板按钮同样走这个地址。
+- **客户端本地网页只能监听环回**：服务端未装本模组时，客户端在 1145 提供网页只是一个本地便利功能，必须绑定 `127.0.0.1`（`MapHttpServer.start(..., true)`），不能监听 `0.0.0.0`，否则同一局域网里的其他人会直接拿到你的 MTR 客户端缓存、行程与导航操作。网页的写操作也一律绑定到本机当前玩家，不信任请求体里的 UUID。
+- **本地服务要能随时让位**：端口同步包可能晚到，所以 `LocalMapServer` 先等 60 tick 再启动；一旦 `MtrMapCommon.hasServerMod()` 变成 true 就立刻 `stop()`，避免本地缓存与服务端数据同时存在。单人 / 局域网主机（`hasSingleplayerServer()`）由集成服务端提供网页，本地不重复监听。
 - **不要重新引入底图 / Xaero 依赖**：曾经把 Xaero 世界地图当底图（读它的显存贴图合成瓦片、上传服务端给网页用），现已完全撤掉——地图就是**纯色底上直接叠线网**。`XaeroMapTiles` / `TileTextures` / `WorldMapBridge` / `WorldMapStore`、`/api/worldmap*` 端点、`xaeroworldmap` 硬前置依赖全部删除了，不要再加回来。
 - **不要重新引入 CEF / MCEF 网页渲染**：3.0.4 曾内置 MCEF（含 Windows x64 CEF 原生库与离线校验镜像），把网页地图直接渲染到游戏内 F6 窗口；3.0.5 已整体移除，F6 回到 `MapScreen` Java 自绘。`client/cef/`、`CefSetup`、`libs/mcef/`、`libs/cef/` 以及 `build.gradle` 里的内嵌打包与 JarJar 声明都不再需要，不要再加回来。
 - **视野适配必须等到数据到了再做**：游戏内窗口的数据是后台线程每 2 秒拉一次的，`init()` 里那会儿模型还是空的；这时调 `fitView()` 会把镜头定在原点、缩放定在默认值，等数据真的到了却因为 `viewInitialized` 已是 true 而不再适配 —— 表现就是「工具栏都在、地图一片空白」。网页端一直是在 `fetch` 成功之后才 `if (!viewInitialized) fitView()`，两边行为必须一致。
@@ -173,7 +178,7 @@ Apache-2.0
 
 ## English
 
-A Minecraft Transit Railway (MTR) route map mod: the server side collects MTR network / train / player data and exposes a web map plus JSON endpoints over an embedded HTTP server (default `localhost:1145`); the client side provides an in-game map window (F6) and a navigation HUD.
+A Minecraft Transit Railway (MTR) route map mod: the server side collects MTR network / train / player data and exposes a web map plus JSON endpoints over an embedded HTTP server (default `localhost:1145`); the client side provides an in-game map window (F6) and a navigation HUD. **When the server does not have the mod, the client starts the same web map locally on `127.0.0.1:1145`**, using the MTR data already synced to the client, with feature parity to the server-hosted page.
 
 > Player-facing installation and usage live in [README_MODRINTH.md](README_MODRINTH.md); this document is for developers.
 
@@ -182,10 +187,13 @@ A Minecraft Transit Railway (MTR) route map mod: the server side collects MTR ne
 | Where | Responsibility |
 | --- | --- |
 | Server | `MapHttpServer` serves the web map and JSON endpoints (default 1145); `MapDataCollector` / `TrainCollector` / `PlayerTracker` collect MTR data; `RailPathFinder` computes rail geometry; `NavTaskStore` / `TripStore` hold nav tasks and trip records |
-| Client | `MapScreen` is the in-game map window (F6); `NavHud` the navigation HUD, `MapDataClient` polls the map service every 2 seconds, and `MapEndpoint` builds the service URL from the current server address plus the port the server synced (never hard-code 127.0.0.1 — it breaks on dedicated servers) |
+| Client | `MapScreen` is the in-game map window (F6); `NavHud` the navigation HUD, `MapDataClient` polls the map service every 2 seconds, and `MapEndpoint` builds the service URL from the current server address plus the port the server synced (never hard-code 127.0.0.1 — it breaks on dedicated servers). `LocalMapServer` serves the full web map on `127.0.0.1:1145` from the client cache when the server lacks the mod |
+| Client backend | `ClientMapBackend` turns the MTR client cache into the same JSON as the server, and handles local navigation, trips and avatars. `MapHttpServer` takes a pluggable `MapHttpBackend`, so both sides share one web UI and one set of endpoints |
 | Web | `src/main/resources/assets/rbmm/web/` (index.html / map.js / style.css). The route planner is a pure client-side Dijkstra |
 | Mixin | Only injects vanilla / MTR screens: `DashboardScreenMixin` adds the "Traffic Map" button, `GuiHudMixin` hooks HUD rendering. **The MTR mod itself is never modified** |
 
+> **Client-only servers**: if the server does not have the mod, `LocalMapServer` waits about 3 seconds after joining and then serves the web map on `127.0.0.1:1145` (shifting ports if occupied). `ClientMapBackend` feeds it from MTR's client-side cache, so search, line details, route planning, navigation dispatch, trips, players and avatars all work. If a port-sync packet arrives late, the local server stops immediately and the server-hosted map takes over.
+>
 > **There is no base layer**: both the in-game window and the web map draw the MTR network straight onto a plain solid background (Xaero's World Map was once used as the base layer; it has been removed completely, together with its code and hard dependency).
 >
 > **Convention: the web map and the in-game map window must stay in sync** — whenever a feature lands on one side, add it to the other too (overlays, toggles and interactions all count).

@@ -54,8 +54,8 @@ public class DashboardScreenMixin {
 			return;
 		}
 		Button.OnPress onPress = button -> {
-			if (!webMapAvailable()) {
-				// 服务端没装本模组：网页地图无从提供，只能使用游戏内地图
+			if (!webMapAvailable() && !com.mtrmap.client.web.LocalMapServer.ensureStarted()) {
+				// 服务端没装本模组且本地服务起不来：只能使用游戏内地图
 				Minecraft client = Minecraft.getInstance();
 				if (client.player != null) {
 					client.player.displayClientMessage(translatable("key.rbmm.web_needs_server"), true);
@@ -95,9 +95,10 @@ public class DashboardScreenMixin {
 	}
 	*///?}
 
-	/** 网页地图只在服务端装了本模组时才有意义（单人游戏自带集成服务端，同样算有）。 */
+	/** 网页地图来源：服务端装了本模组，或客户端已在本地起好网页服务。 */
 	private static boolean webMapAvailable() {
-		return MtrMapCommon.hasServerMod() || Minecraft.getInstance().hasSingleplayerServer();
+		return MtrMapCommon.hasServerMod() || Minecraft.getInstance().hasSingleplayerServer()
+				|| com.mtrmap.client.web.LocalMapServer.isRunning();
 	}
 
 	/**

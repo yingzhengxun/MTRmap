@@ -63,6 +63,8 @@ public final class MtrMapClientCommon {
     public static void onClientTick(Minecraft client) {
         // 导航进度判定 / Ctrl+X 退出（放在最前，断开连接后内部会自行跳过）
         com.mtrmap.client.nav.NavController.onClientTick(client);
+        // 服务端没装本模组时，在本机起 / 停网页地图（localhost:1145）
+        com.mtrmap.client.web.LocalMapServer.onClientTick(client);
         // 热键：F6 开关地图、PgUp 收起/展开导航、打开设置（都在 MC 按键绑定里可改）
         MtrMapKeys.poll(client);
         if (client.getConnection() == null || client.level == null) {
@@ -87,10 +89,14 @@ public final class MtrMapClientCommon {
 
     /** 断开连接时清空状态。 */
     public static void onDisconnect() {
+        // 先停本地网页服务，避免把上一台服务器的线网继续挂在 1145 端口上
+        com.mtrmap.client.web.LocalMapServer.stop();
         SENT.clear();
         PENDING.clear();
         com.mtrmap.client.nav.NavController.onDisconnect();
         com.mtrmap.client.map.MapDataClient.onDisconnect();
+        // 站台 ID 在不同服务器之间可能重复：丢掉上一台服务器的寻路缓存
+        com.mtrmap.server.RailPathFinder.clear();
         // 忘掉上一个服务器同步过来的地图端口，下次进服重新同步
         MtrMapCommon.clearMapPort();
     }

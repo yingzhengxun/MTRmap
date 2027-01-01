@@ -32,6 +32,10 @@ public final class MapEndpoint {
 
     /** 在系统浏览器里打开地图网页用的地址 */
     public static String pageUrl() {
+        // 服务端没装本模组时，网页由客户端自己在 localhost 提供
+        if (!MtrMapCommon.hasServerMod() && com.mtrmap.client.web.LocalMapServer.isRunning()) {
+            return "http://localhost:" + com.mtrmap.client.web.LocalMapServer.getPort();
+        }
         return base();
     }
 
